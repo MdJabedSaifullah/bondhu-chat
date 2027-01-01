@@ -1,0 +1,10 @@
+{
+  "name": "Bondhu Chat",
+  "short_name": "Bondhu Chat",
+  "description": "Chat with your friends",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#2563eb"
+}
