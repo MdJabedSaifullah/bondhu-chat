@@ -98,6 +98,7 @@ let activeChatId = null;
 
 let unsubscribeMessages = null;
 let unsubscribeChats = null;
+let unsubscribeMembers = null;
 let unsubscribeConnection = null;
 
 let memberStatusUnsubscribers = [];
@@ -171,44 +172,67 @@ function createAvatar(element, name, photoURL = null) {
 
 // Load Current User Profile
 
+// Load Current User Profile and Create Missing Profile
+
 async function loadCurrentProfile() {
 
-    if (!currentUser) return;
+     const user = currentUser;
 
-    try {
+     if (!user) return;
 
-        const userRef = doc(db, "users", currentUser.uid);
+     try {
 
-        const userSnapshot = await getDoc(userRef);
+         const userRef = doc(db, "users", user.uid);
 
-        if (!currentUser) return;
+         const userSnapshot = await getDoc(userRef);
 
-        if (userSnapshot.exists()) {
+         if (currentUser?.uid !== user.uid) return;
 
-            const userData = userSnapshot.data();
+         let userData;
 
-            const photoURL = userData.photoURL || null;
+         if (userSnapshot.exists()) {
 
-            showProfilePhoto(
-                photoURL,
-                userData.name || currentUser.displayName
-            );
+             userData = userSnapshot.data();
 
-        } else {
+         } else {
 
-            showProfilePhoto(null, currentUser.displayName);
+             const userName =
+                 user.displayName ||
+                 user.email?.split("@")[0] ||
+                 "Bondhu";
 
-        }
+             userData = {
+                 uid: user.uid,
+                 name: userName,
+                 photoURL: null,
+                 createdAt: serverTimestamp()
+             };
 
-    } catch (error) {
+             await setDoc(userRef, userData);
 
-        console.error("Profile Load Error:", error);
+             console.log("Missing user profile created:", user.uid);
 
-        showProfilePhoto(null, currentUser.displayName);
+         }
 
-    }
+         if (currentUser?.uid !== user.uid) return;
 
-}
+         showProfilePhoto(
+             userData.photoURL || null,
+             userData.name || user.displayName || "Bondhu"
+         );
+
+     } catch (error) {
+
+         console.error("Profile Load/Create Error:", error);
+
+         showProfilePhoto(
+             null,
+             user.displayName || "Bondhu"
+         );
+
+     }
+
+ }
 
 // Show Signup Page
 
@@ -388,151 +412,152 @@ function startOnlineStatus(uid) {
 
 // Load Members
 
-async function loadMembers() {
+ // Load Members - Live Update
 
-    membersList.textContent = "Loading members...";
+function loadMembers() {
 
+    if (!currentUser) return;
+
+    // Stop Previous Member Listener
+    if (unsubscribeMembers) {
+        unsubscribeMembers();
+        unsubscribeMembers = null;
+    }
+
+    // Stop Previous Status Listeners
     memberStatusUnsubscribers.forEach(function(unsubscribe) {
-
         unsubscribe();
-
     });
 
     memberStatusUnsubscribers = [];
 
-    try {
+    membersList.textContent = "Loading members...";
 
-        const snapshot = await getDocs(collection(db, "users"));
+    unsubscribeMembers = onSnapshot(
 
-        membersList.replaceChildren();
+        collection(db, "users"),
 
-        if (snapshot.empty) {
+        function(snapshot) {
 
-            membersList.textContent = "No members found.";
+            if (!currentUser) return;
 
-            return;
+            // Clear Previous Status Listeners
+            memberStatusUnsubscribers.forEach(function(unsubscribe) {
+                unsubscribe();
+            });
 
-        }
+            memberStatusUnsubscribers = [];
 
-        snapshot.forEach(function(memberDoc) {
+            membersList.replaceChildren();
 
-            const member = memberDoc.data();
-
-            if (!member.uid || member.uid === currentUser.uid) {
-
+            if (snapshot.empty) {
+                membersList.textContent = "No members found.";
                 return;
-
             }
 
+            snapshot.forEach(function(memberDoc) {
 
-            // Member Card
+                const member = memberDoc.data();
 
-            const card = document.createElement("div");
+                const memberId = member.uid || memberDoc.id;
 
-            card.className = "member-card";
-
-
-            // Avatar
-
-            const avatar = document.createElement("div");
-
-            avatar.className = "avatar";
-
-            createAvatar(
-                avatar,
-                member.name || "Member",
-                member.photoURL || null
-            );
-
-
-            // Member Information
-
-            const info = document.createElement("div");
-
-            info.className = "member-info";
-
-            const name = document.createElement("h3");
-
-            name.textContent = member.name || "Unknown Member";
-
-
-            // Online Status
-
-            const status = document.createElement("p");
-
-            status.textContent = "Checking status...";
-
-
-            const memberStatusRef = ref(
-                rtdb,
-                "status/" + member.uid
-            );
-
-            const unsubscribeStatus = onValue(
-                memberStatusRef,
-
-                function(statusSnapshot) {
-
-                    const statusData = statusSnapshot.val();
-
-                    const isOnline = statusData?.state === "online";
-
-                    status.textContent = isOnline ? "Online" : "Offline";
-
-                    status.classList.toggle("online", isOnline);
-
-                    status.classList.toggle("offline", !isOnline);
-
+                if (memberId === currentUser.uid) {
+                    return;
                 }
-            );
 
-            memberStatusUnsubscribers.push(unsubscribeStatus);
+                // Member Card
+                const card = document.createElement("div");
+                card.className = "member-card";
 
+                // Avatar
+                const avatar = document.createElement("div");
+                avatar.className = "avatar";
 
-            info.append(name, status);
-
-
-            // Chat Button
-
-            const chatButton = document.createElement("button");
-
-            chatButton.type = "button";
-
-            chatButton.className = "chat-open-btn";
-
-            chatButton.textContent = "Chat";
-
-            chatButton.addEventListener("click", function() {
-
-                openPrivateChat(
-                    member.uid,
+                createAvatar(
+                    avatar,
                     member.name || "Member",
                     member.photoURL || null
                 );
 
+                // Member Information
+                const info = document.createElement("div");
+                info.className = "member-info";
+
+                const name = document.createElement("h3");
+                name.textContent = member.name || "Unknown Member";
+
+                // Online Status
+                const status = document.createElement("p");
+                status.textContent = "Checking status...";
+
+                const memberStatusRef = ref(
+                    rtdb,
+                    "status/" + memberId
+                );
+
+                const unsubscribeStatus = onValue(
+
+                    memberStatusRef,
+
+                    function(statusSnapshot) {
+
+                        const statusData = statusSnapshot.val();
+
+                        const isOnline =
+                            statusData?.state === "online";
+
+                        status.textContent =
+                            isOnline ? "Online" : "Offline";
+
+                        status.classList.toggle("online", isOnline);
+                        status.classList.toggle("offline", !isOnline);
+
+                    }
+
+                );
+
+                memberStatusUnsubscribers.push(unsubscribeStatus);
+
+                info.append(name, status);
+
+                // Chat Button
+                const chatButton = document.createElement("button");
+
+                chatButton.type = "button";
+                chatButton.className = "chat-open-btn";
+                chatButton.textContent = "Chat";
+
+                chatButton.addEventListener("click", function() {
+
+                    openPrivateChat(
+                        memberId,
+                        member.name || "Member",
+                        member.photoURL || null
+                    );
+
+                });
+
+                card.append(avatar, info, chatButton);
+
+                membersList.appendChild(card);
+
             });
 
+            if (!membersList.children.length) {
+                membersList.textContent = "No other members yet.";
+            }
 
-            card.append(avatar, info, chatButton);
+        },
 
-            membersList.appendChild(card);
+        function(error) {
 
-        });
+            console.error("Members Live Update Error:", error);
 
-
-        if (!membersList.children.length) {
-
-            membersList.textContent = "No other members yet.";
+            membersList.textContent = "Could not load members.";
 
         }
 
-    } catch (error) {
-
-        console.error("Members Error:", error);
-
-        membersList.textContent = "Could not load members.";
-
-    }
+    );
 
 }
 
